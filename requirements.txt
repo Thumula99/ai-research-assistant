@@ -1,0 +1,10 @@
+streamlit
+python-dotenv
+requests
+google-genai
+pymupdf
+pandas
+langgraph
+chromadb
+sentence-transformers
+numpy

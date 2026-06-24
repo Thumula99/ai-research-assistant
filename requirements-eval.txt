@@ -1,0 +1,4 @@
+# Optional evaluation packages. Install only after the main app works.
+ragas
+datasets
+google-generativeai

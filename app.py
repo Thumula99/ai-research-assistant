@@ -2,6 +2,7 @@ import threading
 import time
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import APP_NAME, GEMINI_API_KEY
 from evaluation.simple_eval import simple_rag_evaluation
@@ -113,6 +114,28 @@ st.markdown(
     @keyframes float3d {
         0%, 100% { transform: translateY(0px) rotateX(2deg) rotateY(-3deg); }
         50% { transform: translateY(-6px) rotateX(-2deg) rotateY(3deg); }
+    }
+
+    @keyframes fadeInUp3D {
+        0% {
+            opacity: 0;
+            transform: perspective(900px) translateY(18px) rotateX(6deg) scale(0.98);
+        }
+        100% {
+            opacity: 1;
+            transform: perspective(900px) translateY(0) rotateX(0deg) scale(1);
+        }
+    }
+
+    /* Subtle 3D perspective grid backdrop */
+    .stApp {
+        background-image:
+            radial-gradient(circle at 15% 15%, rgba(99, 102, 241, 0.12) 0%, transparent 42%),
+            radial-gradient(circle at 85% 25%, rgba(16, 185, 129, 0.08) 0%, transparent 40%);
+    }
+
+    .kpi-card, .surface-card, .hero-card {
+        animation: fadeInUp3D 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     /* 3D Hero Card */
@@ -410,6 +433,137 @@ render_html(
         {SVG_ICONS["hero_graphic"]}
     </div>
     """
+)
+
+# Interactive 60fps 3D Neural-RAG Network Canvas
+components.html(
+    """
+    <div style="position:relative;width:100%;height:190px;border-radius:16px;overflow:hidden;
+                background:linear-gradient(135deg,#0d1322 0%,#131c31 60%,#0b1520 100%);
+                border:1px solid rgba(129,140,248,0.28);
+                box-shadow:0 16px 36px rgba(0,0,0,0.45),inset 0 1px 0 rgba(255,255,255,0.1);">
+        <canvas id="rag3d" style="width:100%;height:100%;display:block;"></canvas>
+        <div style="position:absolute;bottom:10px;left:14px;font-family:sans-serif;font-size:11px;
+                    color:rgba(199,210,254,0.75);letter-spacing:0.06em;text-transform:uppercase;
+                    pointer-events:none;">
+            Interactive 3D Multi-Agent RAG Topology 
+        </div>
+    </div>
+    <script>
+    (function() {
+        const canvas = document.getElementById('rag3d');
+        const ctx = canvas.getContext('2d');
+        let w, h, mx = 0, my = 0;
+
+        function resize() {
+            const dpr = window.devicePixelRatio || 1;
+            w = canvas.clientWidth;
+            h = canvas.clientHeight;
+            canvas.width = w * dpr;
+            canvas.height = h * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resize();
+        window.addEventListener('resize', resize);
+
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mx = ((e.clientX - rect.left) / w - 0.5) * 0.9;
+            my = ((e.clientY - rect.top) / h - 0.5) * 0.6;
+        });
+
+        const labels = ['Planner', 'arXiv', 'Summarizer', 'Critic', 'ChromaDB', 'Report', 'RAG Q&A'];
+        const nodes = labels.map((label, i) => {
+            const angle = (i / labels.length) * Math.PI * 2;
+            return {
+                label,
+                x: Math.cos(angle) * 140,
+                y: Math.sin(angle * 2) * 38,
+                z: Math.sin(angle) * 140,
+                color: i % 2 === 0 ? '#818CF8' : '#34D399'
+            };
+        });
+
+        const particles = Array.from({length: 28}, () => ({
+            x: (Math.random() - 0.5) * 380,
+            y: (Math.random() - 0.5) * 130,
+            z: (Math.random() - 0.5) * 260,
+            r: Math.random() * 1.8 + 0.7
+        }));
+
+        let t = 0;
+        function project(p, rotY, rotX) {
+            const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+            const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+            let x1 = p.x * cosY - p.z * sinY;
+            let z1 = p.z * cosY + p.x * sinY;
+            let y1 = p.y * cosX - z1 * sinX;
+            let z2 = z1 * cosX + p.y * sinX;
+            const fov = 360;
+            const scale = fov / (fov + z2 + 180);
+            return { sx: w / 2 + x1 * scale, sy: h / 2 + y1 * scale, scale, z: z2 };
+        }
+
+        function draw() {
+            t += 0.008;
+            ctx.clearRect(0, 0, w, h);
+            const rotY = t + mx;
+            const rotX = 0.18 + my;
+
+            // Background particles
+            particles.forEach(pt => {
+                const pr = project(pt, rotY * 0.5, rotX * 0.5);
+                ctx.fillStyle = `rgba(148, 163, 184, ${Math.max(0.1, pr.scale * 0.45)})`;
+                ctx.beginPath();
+                ctx.arc(pr.sx, pr.sy, pt.r * pr.scale, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            const proj = nodes.map(n => ({ ...n, ...project(n, rotY, rotX) }));
+
+            // Edges + pulsing data packets
+            for (let i = 0; i < proj.length; i++) {
+                const a = proj[i];
+                const b = proj[(i + 1) % proj.length];
+                ctx.strokeStyle = 'rgba(129, 140, 248, 0.35)';
+                ctx.lineWidth = 1.3;
+                ctx.beginPath();
+                ctx.moveTo(a.sx, a.sy);
+                ctx.lineTo(b.sx, b.sy);
+                ctx.stroke();
+
+                const pulse = (t * 1.4 + i * 0.22) % 1;
+                const px = a.sx + (b.sx - a.sx) * pulse;
+                const py = a.sy + (b.sy - a.sy) * pulse;
+                ctx.fillStyle = '#34D399';
+                ctx.beginPath();
+                ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Depth-sorted nodes
+            proj.sort((a, b) => b.z - a.z).forEach(n => {
+                const radius = Math.max(4, 7 * n.scale);
+                ctx.shadowColor = n.color;
+                ctx.shadowBlur = 14 * n.scale;
+                ctx.fillStyle = n.color;
+                ctx.beginPath();
+                ctx.arc(n.sx, n.sy, radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                ctx.font = `600 ${Math.round(11 * n.scale + 2)}px sans-serif`;
+                ctx.fillStyle = `rgba(241, 245, 249, ${Math.min(1, n.scale + 0.15)})`;
+                ctx.fillText(n.label, n.sx + radius + 5, n.sy + 4);
+            });
+
+            requestAnimationFrame(draw);
+        }
+        draw();
+    })();
+    </script>
+    """,
+    height=202,
 )
 
 if not GEMINI_API_KEY:

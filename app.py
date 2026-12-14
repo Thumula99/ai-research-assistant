@@ -1,10 +1,11 @@
+import threading
 import time
 import pandas as pd
 import streamlit as st
 
 from config import APP_NAME, GEMINI_API_KEY
 from evaluation.simple_eval import simple_rag_evaluation
-from pipeline.research_pipeline import run_research_pipeline
+from pipeline.research_pipeline import PipelineCancelledError, run_research_pipeline
 from rag.rag_qa import answer_followup_question
 from rag.vector_store import get_embedding_model
 
@@ -302,7 +303,10 @@ st.markdown(
 @st.cache_resource(show_spinner=False)
 def warm_embedding_model():
     """Preload SentenceTransformer once per server process to avoid cold-start lag."""
-    return get_embedding_model()
+    try:
+        return get_embedding_model()
+    except Exception:
+        return None
 
 
 def quality_badge_html(quality: str) -> str:
@@ -331,6 +335,10 @@ if "last_eval" not in st.session_state:
     st.session_state.last_eval = None
 if "topic_input" not in st.session_state:
     st.session_state.topic_input = ""
+if "active_job" not in st.session_state:
+    st.session_state.active_job = None
+if "was_cancelled" not in st.session_state:
+    st.session_state.was_cancelled = False
 
 # ---------------------------------------------------------------------------
 # Sidebar
@@ -342,7 +350,7 @@ with st.sidebar:
         "Papers to retrieve",
         min_value=1,
         max_value=5,
-        value=3,
+        value=2,
         help="Fewer papers significantly reduces LLM latency.",
     )
 
@@ -411,55 +419,140 @@ if not GEMINI_API_KEY:
     )
 
 # ---------------------------------------------------------------------------
-# Search / Run Bar
+# Search / Run Bar + Stop Control
 # ---------------------------------------------------------------------------
-search_col, btn_col = st.columns([4, 1], vertical_alignment="bottom")
+active_job = st.session_state.active_job
+is_running = active_job is not None and not active_job["done"]
+
+search_col, btn_col, stop_col = st.columns([3.6, 1.0, 0.8], vertical_alignment="bottom")
 with search_col:
     topic = st.text_input(
         "Research Topic",
         key="topic_input",
         placeholder="e.g. retrieval augmented generation evaluation",
         label_visibility="collapsed",
+        disabled=is_running,
     )
 with btn_col:
-    run_button = st.button("Run Research", type="primary", use_container_width=True)
+    run_button = st.button(
+        "Run Research",
+        type="primary",
+        use_container_width=True,
+        disabled=is_running,
+    )
+with stop_col:
+    stop_button = st.button(
+        "Stop",
+        type="secondary",
+        use_container_width=True,
+        disabled=not is_running,
+        help="Stop the currently running search.",
+    )
+
+if stop_button and active_job is not None:
+    active_job["cancel_event"].set()
+    st.session_state.active_job = None
+    st.session_state.was_cancelled = True
+    st.rerun()
 
 if run_button:
     if not topic.strip():
         st.error("Please enter a research topic.")
         st.stop()
 
-    start_time = time.perf_counter()
+    cancel_event = threading.Event()
+    job = {
+        "lock": threading.Lock(),
+        "cancel_event": cancel_event,
+        "logs": [],
+        "done": False,
+        "result": None,
+        "error": None,
+        "cancelled": False,
+        "start_time": time.perf_counter(),
+        "elapsed": None,
+    }
 
-    with st.status("Running LangGraph Research Pipeline...", expanded=True) as status_container:
-        step_log = []
-
+    def _run_worker(
+        worker_job: dict,
+        worker_topic: str,
+        worker_max_results: int,
+        worker_use_pdf: bool,
+    ):
         def show_progress(message: str):
-            elapsed_step = time.perf_counter() - start_time
-            step_log.append(f"`+{elapsed_step:.1f}s` — {message}")
-            status_container.write(step_log[-1])
+            elapsed_step = time.perf_counter() - worker_job["start_time"]
+            with worker_job["lock"]:
+                worker_job["logs"].append(f"`+{elapsed_step:.1f}s` — {message}")
 
         try:
-            result = run_research_pipeline(
-                user_topic=topic,
-                max_results=max_results,
-                use_pdf_text=use_pdf_text,
+            res = run_research_pipeline(
+                user_topic=worker_topic,
+                max_results=worker_max_results,
+                use_pdf_text=worker_use_pdf,
                 progress_callback=show_progress,
+                cancel_event=worker_job["cancel_event"],
             )
-            total_elapsed = time.perf_counter() - start_time
-            st.session_state.last_result = result
-            st.session_state.last_elapsed = total_elapsed
+            with worker_job["lock"]:
+                worker_job["result"] = res
+                worker_job["elapsed"] = time.perf_counter() - worker_job["start_time"]
+        except PipelineCancelledError:
+            with worker_job["lock"]:
+                worker_job["cancelled"] = True
+        except Exception as err:
+            with worker_job["lock"]:
+                worker_job["error"] = err
+        finally:
+            with worker_job["lock"]:
+                worker_job["done"] = True
+
+    worker = threading.Thread(
+        target=_run_worker,
+        args=(job, topic, max_results, use_pdf_text),
+        daemon=True,
+    )
+    st.session_state.active_job = job
+    st.session_state.was_cancelled = False
+    worker.start()
+    st.rerun()
+
+if st.session_state.was_cancelled:
+    st.warning("Search was stopped.", icon=":material/stop_circle:")
+
+if active_job is not None:
+    with active_job["lock"]:
+        logs_snapshot = list(active_job["logs"])
+        is_done = active_job["done"]
+        job_result = active_job["result"]
+        job_error = active_job["error"]
+        job_cancelled = active_job["cancelled"]
+        job_elapsed = active_job["elapsed"]
+
+    if is_done:
+        st.session_state.active_job = None
+        if job_cancelled:
+            st.session_state.was_cancelled = True
+            st.rerun()
+        elif job_error is not None:
+            with st.status("Pipeline failed", state="error", expanded=True):
+                for line in logs_snapshot:
+                    st.write(line)
+            st.error("Something went wrong while running the research pipeline.")
+            st.exception(job_error)
+        else:
+            st.session_state.last_result = job_result
+            st.session_state.last_elapsed = job_elapsed
             st.session_state.last_qa = None
             st.session_state.last_eval = None
-            status_container.update(
-                label=f"Research pipeline completed in {total_elapsed:.1f}s",
-                state="complete",
-                expanded=False,
-            )
-        except Exception as error:
-            status_container.update(label="Pipeline failed", state="error", expanded=True)
-            st.error("Something went wrong while running the research pipeline.")
-            st.exception(error)
+            st.rerun()
+    else:
+        with st.status("Running LangGraph Research Pipeline...", expanded=True):
+            if logs_snapshot:
+                for line in logs_snapshot:
+                    st.write(line)
+            else:
+                st.write("Starting research pipeline...")
+        time.sleep(0.35)
+        st.rerun()
 
 # ---------------------------------------------------------------------------
 # Dashboard Results

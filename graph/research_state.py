@@ -14,6 +14,7 @@ class ResearchState(TypedDict, total=False):
     summary_retry_count: int
     critic_quality: str
     critic_feedback: str
+    weak_paper_indices: list[int]
 
     comparison: str
     final_report: str

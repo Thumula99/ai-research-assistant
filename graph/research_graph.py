@@ -8,9 +8,9 @@ from graph.research_nodes import (
     summarize_node,
     improve_summaries_node,
     critic_node,
-    compare_node,
+    parallel_finish_node,
+    compare_and_report_node,
     index_chunks_node,
-    report_node,
     no_results_report_node,
 )
 
@@ -35,7 +35,7 @@ def route_after_critic(state: ResearchState) -> str:
     if quality == "Weak" and retry_count < 1:
         return "improve_summaries"
 
-    return "compare"
+    return "parallel_finish"
 
 
 def create_research_graph():
@@ -43,8 +43,8 @@ def create_research_graph():
     LangGraph workflow:
 
     START -> planner -> search -> conditional search route
-    -> summarize -> critic -> conditional critic route
-    -> compare -> index_chunks -> report -> END
+    -> summarize (parallel) -> critic -> conditional critic route
+    -> [parallel: index_chunks + compare_and_report] -> END
     """
     graph_builder = StateGraph(ResearchState)
 
@@ -54,9 +54,9 @@ def create_research_graph():
     graph_builder.add_node("summarize", summarize_node)
     graph_builder.add_node("improve_summaries", improve_summaries_node)
     graph_builder.add_node("critic", critic_node)
-    graph_builder.add_node("compare", compare_node)
+    graph_builder.add_node("parallel_finish", parallel_finish_node)
+    graph_builder.add_node("compare_and_report", compare_and_report_node)
     graph_builder.add_node("index_chunks", index_chunks_node)
-    graph_builder.add_node("report", report_node)
     graph_builder.add_node("no_results_report", no_results_report_node)
 
     graph_builder.add_edge(START, "planner")
@@ -89,14 +89,15 @@ def create_research_graph():
         route_after_critic,
         {
             "improve_summaries": "improve_summaries",
-            "compare": "compare",
+            "parallel_finish": "parallel_finish",
         },
     )
 
-    graph_builder.add_edge("improve_summaries", "critic")
-    graph_builder.add_edge("compare", "index_chunks")
-    graph_builder.add_edge("index_chunks", "report")
-    graph_builder.add_edge("report", END)
+    graph_builder.add_edge("improve_summaries", "parallel_finish")
+    graph_builder.add_edge("parallel_finish", "compare_and_report")
+    graph_builder.add_edge("parallel_finish", "index_chunks")
+    graph_builder.add_edge("compare_and_report", END)
+    graph_builder.add_edge("index_chunks", END)
     graph_builder.add_edge("no_results_report", END)
 
     return graph_builder.compile()

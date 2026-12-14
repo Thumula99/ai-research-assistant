@@ -19,7 +19,22 @@ def get_chroma_client():
 def get_embedding_model():
     global _embedding_model
     if _embedding_model is None:
-        _embedding_model = SentenceTransformer(EMBEDDING_MODEL)
+        try:
+            # Prefer local cache first to avoid unnecessary HuggingFace Hub HTTP calls
+            _embedding_model = SentenceTransformer(EMBEDDING_MODEL, local_files_only=True)
+        except Exception:
+            try:
+                _embedding_model = SentenceTransformer(EMBEDDING_MODEL)
+            except RuntimeError as err:
+                if "client has been closed" in str(err).lower():
+                    try:
+                        from huggingface_hub.utils import reset_sessions
+                        reset_sessions()
+                    except Exception:
+                        pass
+                    _embedding_model = SentenceTransformer(EMBEDDING_MODEL)
+                else:
+                    raise
     return _embedding_model
 
 

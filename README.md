@@ -75,7 +75,7 @@ Add your Gemini API key:
 
 ```env
 GEMINI_API_KEY=your_real_key_here
-GEMINI_MODEL=gemini-2.0-flash
+GEMINI_MODEL=gemini-3.8-flash
 EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
 
